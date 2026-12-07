@@ -16,3 +16,6 @@ test = [
     "pytest-cov",
 ]
 fast = ["pyarrow"]
+
+[tool.setuptools.packages.find]
+include = ["ofReader", "ofReader.*"]

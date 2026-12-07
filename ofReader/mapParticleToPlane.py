@@ -35,7 +35,7 @@ class MapParticleToPlane:
         xMax = xBounds[1]
 
         yMin = yBounds[0]
-        yMax = yBounds[1]     
+        yMax = yBounds[1]
 
         self._counts = np.zeros((nX,nY))
 
@@ -71,8 +71,8 @@ class MapParticleToPlane:
 
         There exist two general ways to create this plane:
         1) By providing the position data of the particles with the coords
-           option to provide the x-, and y-axis index. Optionally set the 
-           cylinderDomain flag to true to get a radial component from the 
+           option to provide the x-, and y-axis index. Optionally set the
+           cylinderDomain flag to true to get a radial component from the
            position data.
         2) An existing plane can be read in with the samplePlaneReader tool.
            For this option the input is the file path to the sample plane.
@@ -87,10 +87,10 @@ class MapParticleToPlane:
             second entry is the y-axis index
             components
             e.g.: (1,0)   means the y coordinate of the particles is the x-axis
-                          in the plane and the x-coordinate of the particles is 
+                          in the plane and the x-coordinate of the particles is
                           the y-axis in the plane.
         cylinderDomain : bool
-            Switch on if the domain is a rotational cylinder with the 
+            Switch on if the domain is a rotational cylinder with the
             x-axis as the axial component and the remaining two coordinate
             directions as the radial component
         nX : int
@@ -231,7 +231,7 @@ class MapParticleToPlane:
             Positions of the particles as a 2D numpy array of dimension [n,3]
             where each row is one particle
         val : numpy array
-            Value field of of the particle, e.g., the diameter to map to the 
+            Value field of of the particle, e.g., the diameter to map to the
             plane
         normalize : bool
             By default True
@@ -242,17 +242,17 @@ class MapParticleToPlane:
 
         # First generate an empty mapping object
         mapper = MapParticleToPlane()
-        
+
         # Generate a plane with the read in position values of a particle list
         # Here the axial axis is the z-axis
         mapper.createPlane(pos=particlePos,coords=(2,0),cylinderDomain=True,xBounds=(0,35))
-        
+
         # Alternative option is to load an existing sample plane
         mapper.createPlane(filePath='path/to/existing/plane')
 
         # Map the particle data to the plane
         mapper.map(pos,val)
-        
+
         """
 
         normalize = True
@@ -274,7 +274,7 @@ class MapParticleToPlane:
                     self._magnitude([p[self._cylinderCoords[1]],p[self._cylinderCoords[2]]])]
             else:
                 point2D = [p[self._coords[0]],p[self._coords[1]]]
-            
+
             triIndex = self._triFinder(*point2D)
             # If -1 the point was not found
             if (triIndex == -1):
