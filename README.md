@@ -212,3 +212,22 @@ cell order using cellProcAddressing. `dtype=np.float32` selects smaller output
 storage. Decomposed Lagrangian scalars can be read with
 `readOpenFOAMFile(case, time='0.005', fileName='m', decomposed=True, lagrangianCloud=1)`.
 Pass time-directory names as strings to preserve their exact spelling.
+
+
+## Performance and limits
+
+```python
+from ofReader.ofFileReader import asciiParser
+print(asciiParser())  # 'compiled', 'pyarrow', or 'numpy'
+```
+
+The compiled parser reads scalar/vector lists and particle coordinates in chunks.
+Without it, large scalar lists can use optional `pyarrow`; other lists use NumPy.
+Malformed numeric input raises an error. For Arrow threading set
+`ofReader.ofFileReader.parseThreads = True`. Binary fields avoid ASCII parsing.
+See [PERFORMANCE.md](PERFORMANCE.md) for measurements and methodology.
+
+`.gz` decompression, collated processor directories, and MSB byte order are not
+supported. Boundary entries are preserved literally; dictionary directives and
+external includes are not expanded. Dictionary reading does not evaluate
+OpenFOAM expressions.
