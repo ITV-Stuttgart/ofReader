@@ -27,6 +27,12 @@ data = sampleLineReader('../postProcessing/sample/line_alpha.liquid_k_rho_sigma.
 # data['k'] => for the turb. kin. energy
 ```
 
+## Reader return types
+
+Raw reads now return NumPy arrays by default. Existing code using volume-field
+objects should add `readBoundary=True`, including when accessing boundary data.
+The following complete-field examples include that option.
+
 ## Load OpenFOAM Fields and Mesh
 
 The OpenFOAM fields can be read with
@@ -34,20 +40,20 @@ The OpenFOAM fields can be read with
 from ofReader.ofFileReader import readOpenFOAMFile
 # E.g. read the velocity field of time step 0.005s
 pathToFile = '0.005/U'
-eulerianData_field = readOpenFOAMFile(pathToFile)
+eulerianData_field = readOpenFOAMFile(pathToFile, readBoundary=True)
 
 # To load a decomposed OpenFOAM file use
 velocity_field = readOpenFOAMFile('/path/to/case',fileName='U', time=0.05, decomposed=True)
 
 # This also works for Lagrangian data
 pathToLagrangianData = '0.005/lagrangian/cloudName/pos'
-lagrangianData = readOpenFOAMFile(pathToFile)
+lagrangianData = readOpenFOAMFile(pathToFile, readBoundary=True)
 ```
 Reading a volScalarField or volVectorField returns a 
 [ofVolField](./ofReader/ofvolField.py) python class which provides access to 
 the internal field and the boundary data.
 ```python
-eulerianData_field = readOpenFOAMFile(pathToFile)
+eulerianData_field = readOpenFOAMFile(pathToFile, readBoundary=True)
 # Return the internal field as numpy array
 internal_field = eulerianData_field.internal_data
 
@@ -191,3 +197,18 @@ writeOpenFOAMFile('/path/to/scaled/U', field.header, field.internal_data,
 
 Read patch values via `field.boundary['top'].data`; other properties and nested
 dictionaries are preserved. The output directory must already exist.
+
+
+## Read several fields together
+
+```python
+from ofReader import readFields
+Y = readFields('/path/to/case', '0.005', ['H2', 'O2', 'H2O'])
+```
+
+This returns a single `[nFields,nCells]` array, or `[nFields,nCells,3]` for vectors.
+Use `decomposed=True` for processor directories; `meshOrder=True` restores mesh
+cell order using cellProcAddressing. `dtype=np.float32` selects smaller output
+storage. Decomposed Lagrangian scalars can be read with
+`readOpenFOAMFile(case, time='0.005', fileName='m', decomposed=True, lagrangianCloud=1)`.
+Pass time-directory names as strings to preserve their exact spelling.
