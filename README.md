@@ -169,3 +169,25 @@ Run the tests with:
 pytest
 ```
 
+
+
+## Preserve a complete velocity field
+
+Volume-field reads preserve patches without values (including cyclic), uniform
+and nonuniform patch values, and other entries such as gamma, fieldInf and lInf.
+Both ASCII and binary output are supported. The source file is never overwritten
+unless explicitly supplied as the destination.
+
+```python
+from ofReader import readOpenFOAMFile, writeOpenFOAMFile
+
+field = readOpenFOAMFile('/path/to/U_DNSbinary', readBoundary=True)
+field.internal_data *= 0.5  # Example scale factor
+# Edit boundary velocities explicitly if they should also scale.
+field.header.format = 'binary'
+writeOpenFOAMFile('/path/to/scaled/U', field.header, field.internal_data,
+                  field.boundary, field.dimensions)
+```
+
+Read patch values via `field.boundary['top'].data`; other properties and nested
+dictionaries are preserved. The output directory must already exist.

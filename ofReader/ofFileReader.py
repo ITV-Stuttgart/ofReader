@@ -22,122 +22,53 @@ from ofReader.ofReadSupportFunctions import *
 # ==============================================================================
 # Helper Functions 
 # ==============================================================================
-def readOpenFOAMFile(filePath,**kwargs):
-    """Read an OpenFOAM file
-    This can be an Euler field in a time directory or Lagrangian data.
-    
-    Usage:
-    ------
-        from ofReader.ofFileReader import readOpenFOAMFile
-        # E.g. read the velocity file
-        U = readOpenFOAMFile('0/U')
+def readOpenFOAMFile(filePath, **kwargs):
+    """Read raw data, or a complete volume field including patch entries.
 
-        To read the file in decomposed format pass the option decomposed
-        U = readOpenFOAMFile('/path/to/case/', fileName='U', time=0, decomposed=True)
-        
-         
+    Volume fields retain main's object-returning API. readBoundary=False
+    explicitly requests only the internal NumPy array.
     """
-    decomposed = False
-    collated   = False
-    time       = 0
-    fileName   = ''
-    casePath   = filePath
-
-    boundary_data = ofBoundaryData()
-
-    if 'decomposed' in kwargs:
-            decomposed = bool(kwargs['decomposed'])
-            if 'time' not in kwargs:
-                raise ValueError('If decomposed is selected a time directory has to be specified.')
-            if 'fileName' not in kwargs:
-                raise ValueError('If decomposed is selected a fileName has to be specified.')
-            
-            time = kwargs['time']
-            fileName = kwargs['fileName']
-            decomposed=True
-            kwargs.pop('decomposed')
-
-    if not decomposed:
-        file_header = FileHeader()
-        file_header.readFile(filePath)
-
-        data = np.zeros(1)
-
-        if file_header.format == "binary":
-            with open(filePath, mode='rb') as binaryFp:
-                if file_header.fieldType == "volField":
-                    data = readBinaryInternalField(binaryFp,file_header)
-                    boundary_data.read(binaryFp,file_header)
-                    field = ofVolField()
-                    field.internal_data = data
-                    field.boundary = boundary_data
-                    return field
-                else:
-                    data = readBinaryDataBlock(binaryFp,file_header)
-                    return data
-        elif file_header.format == "ASCII":
-            with open(filePath, encoding='utf-8', errors='ignore') as asciiFp:
-                if file_header.fieldType == "volField":
-                    data = readASCIIInternalField(asciiFp,file_header)
-                    boundary_data.read(asciiFp,file_header)
-                    field = ofVolField()
-                    field.internal_data = data
-                    field.boundary = boundary_data
-                    return field
-                else:
-                    data = readASCIIDataBlock(asciiFp,file_header)
-                    return data
-        else:
-            print("File format is undefined")
-            sys.exit("Error reading: "+filePath)
-
-    else:
-        # If decomposed built the filePath
-        collated, processorDirName = has_processors_dir(filePath)
-
+    if bool(kwargs.get('decomposed', False)):
+        if 'time' not in kwargs or 'fileName' not in kwargs:
+            raise ValueError('Decomposed reads require time and fileName')
+        collated, _ = has_processors_dir(filePath)
         if collated:
-            raise NotImplementedError("This feature is not yet implemented.")
-        else:
-            # Get the number of processors:
-            nProcs = 0
-            for name in os.listdir(casePath):
-                full_path = os.path.join(casePath, name)
-                if os.path.isdir(full_path) and name.startswith("processor"):
-                    nProcs += 1
+            raise NotImplementedError('Collated processor directories are unsupported')
+        processors = sorted((name for name in os.listdir(filePath)
+                             if re.fullmatch(r'processor\d+', name)),
+                            key=lambda name: int(name[9:]))
+        if not processors:
+            raise FileNotFoundError('No processor directories found')
+        time = kwargs['time']
+        time_name = time if isinstance(time, str) else f'{time:g}'
+        parts = []
+        for processor in processors:
+            path = os.path.join(filePath, processor, time_name, kwargs['fileName'])
+            parts.append(readOpenFOAMFile(path, readBoundary=False))
+        return np.concatenate(parts)
 
-            # Read the first processor file
-            data = np.zeros(1)
-            filePath = f'{casePath}/processor0/{time:g}/{fileName}'
-
-            file_header = offile_header()
-            file_header.readFile(filePath)
-
-            if file_header.format == "ASCII":
-                data = readASCIIDataBlock(filePath,file_header)
-            elif file_header.format == "binary":
-                data = readBinaryDataBlock(filePath,file_header)
-            else:
-                print("File format is undefined")
-                sys.exit("Error reading: "+filePath)
-
-            # Read all files:
-            for n in range(1,nProcs):
-                filePath = f'{casePath}/processor{n:g}/{time:g}/{fileName}'
-
-                file_header = offile_header()
-                file_header.readFile(filePath)
-
-                if file_header.format == "ASCII":
-                    data1 = readASCIIDataBlock(filePath,file_header)
-                elif file_header.format == "binary":
-                    data1 = readBinaryDataBlock(filePath,file_header)
-                else:
-                    print("File format is undefined")
-                    sys.exit("Error reading: "+filePath)
-
-                data = np.concatenate((data,data1))
-            
+    header = FileHeader()
+    header.readFile(filePath)
+    binary = header.format == 'binary'
+    with open(filePath, 'rb' if binary else 'r') as fp:
+        if header.fieldType != 'volField':
+            return (readBinaryDataBlock if binary else readASCIIDataBlock)(fp, header)
+        head = fp.read(65536)
+        if isinstance(head, bytes):
+            head = head.decode('utf-8', errors='ignore')
+        fp.seek(0)
+        data = (readBinaryInternalField if binary else readASCIIInternalField)(fp, header)
+        if not kwargs.get('readBoundary', True):
             return data
+        boundary = ofBoundaryData()
+        boundary.read(fp, header)
+        field = ofVolField()
+        field.internal_data = data
+        field.boundary = boundary
+        field.header = header
+        dimensions = re.search(r'\bdimensions\s*\[([^]]+)\]', head)
+        field.dimensions = [int(x) for x in dimensions.group(1).split()] if dimensions else None
+        return field
 
 
 def readOpenFOAMDictionary(filename,**kwargs):

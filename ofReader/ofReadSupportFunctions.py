@@ -4,6 +4,7 @@ import math
 import sys
 import os
 import io
+import re
 from ofReader.fileHeader import FileHeader
 
 def has_processors_dir(path):
@@ -14,69 +15,26 @@ def has_processors_dir(path):
     return False, "processor0"
 
 
-def readFaceCompactList(binaryFp, file_header : FileHeader, binaryDataPos,nValues):
-    """Function to read OpenFOAMs faceCompactIOList
-    
-    Reading the face compact list requires an own function, as it is stored in 
-    a different format than typical vector or scalar fields. 
-
-    First a list of start indicies is read in and then in a second step the 
-    faces are constructed from the data block. 
-    Note that each face can have a different number of labels, thus we cannot 
-    read them in all at once. 
-    See also the CompactIOList.C file of OpenFOAM. 
-    """
-
-    # Jump to pos
+def readFaceCompactList(binaryFp, file_header: FileHeader, binaryDataPos, nValues):
+    """Keep binary mesh reads on the same stream without text read-ahead."""
     binaryFp.seek(binaryDataPos)
-    # Read the next byte and express as char
-    binaryFp.read(1)
-    # Discard this byte as it is the opening bracket of the data field
-
-    # Read now all labels
-    if file_header.labelSize == 32:
-        startIndices = np.zeros(nValues,dtype=np.int32)
-        startIndices = np.frombuffer(binaryFp.read(nValues*file_header.labelByteSize),dtype=np.int32,count=nValues)
-    else:
-        startIndices = np.zeros(nValues,dtype=np.int64)
-        startIndices = np.frombuffer(binaryFp.read(nValues*file_header.labelByteSize),dtype=np.int64,count=nValues)        
-    # Read closing bracket
-    binaryFp.read(1)
-
-    ascii_reader = io.TextIOWrapper(binaryFp, encoding='utf-8', errors='ignore')
-
-    while True:
-        line = ascii_reader.readline()
-        if not line:
-            break
-        # Remove white space
-        line = line.rstrip()
-
-        # Check for beginning of the face label block
-        if (line.isnumeric()):
-            break
-
-    ascii_reader.detach()
-
-    print("Allocate space for ",nValues," faces...")
-    faces = np.empty((nValues-1),dtype=object)
-    print("done")
-
-    binaryFp.read(1)
-
-    nFaces = nValues -1
-    facesToRead = min(nFaces,500)
-    readFaces = 0
-    for i in tqdm(range(int(math.ceil(nFaces/facesToRead)))):
-        facesToRead = min(facesToRead,nFaces-readFaces)
-        nLabels = int(startIndices[readFaces+facesToRead]-startIndices[readFaces])
-        buffer = np.frombuffer(binaryFp.read(nLabels*file_header.labelByteSize),dtype=file_header.labelDataType,count=nLabels)
-        for j in range(readFaces,readFaces+facesToRead):
-            startIndexOfBuffer = startIndices[j] - startIndices[readFaces]
-            stopIndexOfBuffer = startIndices[j+1] - startIndices[readFaces]
-            faces[j] = np.array(buffer[startIndexOfBuffer:stopIndexOfBuffer])
-        readFaces = readFaces+facesToRead
+    if binaryFp.read(1) != b'(':
+        raise ValueError('Missing opening bracket of compact face list')
+    dtype = file_header.labelDataType
+    byte_size = file_header.labelByteSize
+    starts = np.frombuffer(binaryFp.read(nValues*byte_size), dtype=dtype, count=nValues)
+    block_pos = binaryFp.tell()
+    match = re.search(rb'(\d+)\s*\(', binaryFp.read(256))
+    if not match:
+        raise ValueError('Missing labels of compact face list')
+    binaryFp.seek(block_pos+match.end())
+    count = int(match.group(1))
+    labels = np.frombuffer(binaryFp.read(count*byte_size), dtype=dtype, count=count)
+    faces = np.empty(max(nValues-1, 0), dtype=object)
+    for i in range(len(faces)):
+        faces[i] = labels[starts[i]:starts[i+1]]
     return faces
+
 
 def readLabelField(binaryFp, file_header : FileHeader, nValues : int):
     # Set buffer length to read
@@ -292,7 +250,7 @@ def readBinaryDataBlock(binaryFp,file_header : FileHeader):
 
 
     if file_header.type == "faceCompactList":
-        return readFaceCompactList(binaryFp,file_header,binaryDataPos,nValues)
+        return readFaceCompactList(binaryFp,file_header,binaryFp.tell(),nValues)
     else:
         # Read the next byte and express as char
         binaryFp.read(1)
@@ -372,7 +330,7 @@ def readASCIIInternalField(asciiFp, file_format : FileHeader):
                     data = file_format.scalarDataType(scalar)
                     break
             else:
-                data = readASCIIDataBlock(asciiFp,file_format)
+                return readASCIIDataBlock(asciiFp,file_format)
     return data
 
 

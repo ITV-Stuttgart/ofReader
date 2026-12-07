@@ -14,10 +14,13 @@ class FileHeader:
         self._scalarSize : int = 64
         self._fieldType : str = "undefined"
         self._type : str = "undefined"
+        self._fieldClass = "undefined"
         self._labelByteSize : int = 0
         self._scalarByteSize : int = 0
         self._labelDataType : type = np.int32
         self._scalarDataType : type = np.float64
+        self.labelSize = 32
+        self.scalarSize = 64
 
     def readFile(self,filePath):
         self._type = "undefined"
@@ -57,6 +60,7 @@ class FileHeader:
                         self.type = "faceCompactList"
                     elif subStr[1] == "faceList":
                         self.type = "faceList"
+                    self._fieldClass = subStr[1]
                 if "arch" in line:
                     subStr    = line.split()
                     valueString = subStr[1].rstrip(';')
@@ -90,6 +94,10 @@ class FileHeader:
     def type(self):
         return self._type
     
+    @property
+    def fieldClass(self):
+        return self._fieldClass
+
     @property
     def labelByteSize(self):
         return self._labelByteSize
@@ -136,6 +144,7 @@ class FileHeader:
     @type.setter
     def type(self,newType : str):
         self._type = newType
+        self._fieldClass = newType
 
 
     def __repr__(self):

@@ -13,3 +13,7 @@ __all__ = ["sampleLineReader",
            "writeOpenFOAMFile",
            "samplePlaneReader",
            "readOpenFOAMDictionary"]
+from .fileHeader import FileHeader
+from .ofBoundaryData import ofBoundaryData
+from .ofvolField import ofVolField
+__all__ += ["FileHeader", "ofBoundaryData", "ofVolField"]
