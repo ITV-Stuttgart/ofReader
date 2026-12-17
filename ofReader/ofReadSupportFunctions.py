@@ -4,6 +4,7 @@ import math
 import sys
 import os
 import io
+import re
 from ofReader.fileHeader import FileHeader
 
 def has_processors_dir(path):
@@ -14,73 +15,30 @@ def has_processors_dir(path):
     return False, "processor0"
 
 
-def readFaceCompactList(binaryFp, file_header : FileHeader, binaryDataPos,nValues):
-    """Function to read OpenFOAMs faceCompactIOList
-    
-    Reading the face compact list requires an own function, as it is stored in 
-    a different format than typical vector or scalar fields. 
-
-    First a list of start indicies is read in and then in a second step the 
-    faces are constructed from the data block. 
-    Note that each face can have a different number of labels, thus we cannot 
-    read them in all at once. 
-    See also the CompactIOList.C file of OpenFOAM. 
-    """
-
-    # Jump to pos
+def readFaceCompactList(binaryFp, file_header: FileHeader, binaryDataPos, nValues):
+    """Keep binary mesh reads on the same stream without text read-ahead."""
     binaryFp.seek(binaryDataPos)
-    # Read the next byte and express as char
-    binaryFp.read(1)
-    # Discard this byte as it is the opening bracket of the data field
-
-    # Read now all labels
-    if file_header.labelSize == 32:
-        startIndices = np.zeros(nValues,dtype=np.int32)
-        startIndices = np.frombuffer(binaryFp.read(nValues*file_header.labelByteSize),dtype=np.int32,count=nValues)
-    else:
-        startIndices = np.zeros(nValues,dtype=np.int64)
-        startIndices = np.frombuffer(binaryFp.read(nValues*file_header.labelByteSize),dtype=np.int64,count=nValues)        
-    # Read closing bracket
-    binaryFp.read(1)
-
-    ascii_reader = io.TextIOWrapper(binaryFp, encoding='utf-8', errors='ignore')
-
-    while True:
-        line = ascii_reader.readline()
-        if not line:
-            break
-        # Remove white space
-        line = line.rstrip()
-
-        # Check for beginning of the face label block
-        if (line.isnumeric()):
-            break
-
-    ascii_reader.detach()
-
-    print("Allocate space for ",nValues," faces...")
-    faces = np.empty((nValues-1),dtype=object)
-    print("done")
-
-    binaryFp.read(1)
-
-    nFaces = nValues -1
-    facesToRead = min(nFaces,500)
-    readFaces = 0
-    for i in tqdm(range(int(math.ceil(nFaces/facesToRead)))):
-        facesToRead = min(facesToRead,nFaces-readFaces)
-        nLabels = int(startIndices[readFaces+facesToRead]-startIndices[readFaces])
-        buffer = np.frombuffer(binaryFp.read(nLabels*file_header.labelByteSize),dtype=file_header.labelDataType,count=nLabels)
-        for j in range(readFaces,readFaces+facesToRead):
-            startIndexOfBuffer = startIndices[j] - startIndices[readFaces]
-            stopIndexOfBuffer = startIndices[j+1] - startIndices[readFaces]
-            faces[j] = np.array(buffer[startIndexOfBuffer:stopIndexOfBuffer])
-        readFaces = readFaces+facesToRead
+    if binaryFp.read(1) != b'(':
+        raise ValueError('Missing opening bracket of compact face list')
+    dtype = file_header.labelDataType
+    byte_size = file_header.labelByteSize
+    starts = np.frombuffer(binaryFp.read(nValues*byte_size), dtype=dtype, count=nValues)
+    block_pos = binaryFp.tell()
+    match = re.search(rb'(\d+)\s*\(', binaryFp.read(256))
+    if not match:
+        raise ValueError('Missing labels of compact face list')
+    binaryFp.seek(block_pos+match.end())
+    count = int(match.group(1))
+    labels = np.frombuffer(binaryFp.read(count*byte_size), dtype=dtype, count=count)
+    faces = np.empty(max(nValues-1, 0), dtype=object)
+    for i in range(len(faces)):
+        faces[i] = labels[starts[i]:starts[i+1]]
     return faces
+
 
 def readLabelField(binaryFp, file_header : FileHeader, nValues : int):
     # Set buffer length to read
-    
+
     bufferElements = min(nValues,1000)
     readValues = 0
     data = np.zeros(nValues,dtype=file_header.labelDataType)
@@ -97,7 +55,7 @@ def readLabelField(binaryFp, file_header : FileHeader, nValues : int):
 
 def readScalarField(binaryFp, file_header : FileHeader, nValues : int):
     # Set buffer length to read
-    
+
     bufferElements = min(nValues,1000)
     readValues = 0
     data = np.zeros(nValues,dtype=file_header.scalarDataType)
@@ -113,7 +71,7 @@ def readScalarField(binaryFp, file_header : FileHeader, nValues : int):
 
 def readVectorField(binaryFp, file_header : FileHeader, nValues : int):
     # Set buffer length to read
-    
+
     bufferElements = min(nValues,500)
     readValues = 0
     data = np.zeros((nValues,3),dtype=file_header.scalarDataType)
@@ -125,7 +83,7 @@ def readVectorField(binaryFp, file_header : FileHeader, nValues : int):
             binaryFp.read(3*bufferSize),
             dtype=file_header.scalarDataType,
             count=3*bufferElements)
-        
+
 
         data[readValues:readValues+bufferElements,:] = buffer.reshape(bufferElements,3)
         readValues = readValues + bufferElements
@@ -138,7 +96,7 @@ def readParticlePosition(binaryFp, file_header : FileHeader, nValues : int):
         # Read first two bytes as opening bracket and new line character and discard
         binaryFp.read(2)
         data[i] = np.frombuffer(binaryFp.read(3*file_header.scalarByteSize),dtype=file_header.scalarDataType,count=3)
-        
+
         # read integer for orig particle ID
         binaryFp.read(file_header.labelByteSize)
         # Read closing bracket
@@ -196,7 +154,7 @@ def readVectorFieldASCII(asciiFp, file_header : FileHeader, nValues : int):
         line.rstrip()
         if not line:
             break
-        
+
         subStr = line.split('(')
         subStr = subStr[1].split(')')
         subStr = subStr[0]
@@ -221,7 +179,7 @@ def readFaceList(asciiFp, file_header : FileHeader, nValues : int):
         line.rstrip()
         if not line:
             break
-        
+
         subStr = line.split('(')
         subStr = subStr[1].split(')')
         subStr = subStr[0]
@@ -292,24 +250,24 @@ def readBinaryDataBlock(binaryFp,file_header : FileHeader):
 
 
     if file_header.type == "faceCompactList":
-        return readFaceCompactList(binaryFp,file_header,binaryDataPos,nValues)
+        return readFaceCompactList(binaryFp,file_header,binaryFp.tell(),nValues)
     else:
         # Read the next byte and express as char
         binaryFp.read(1)
         # Discard this byte as it is the opening bracket of the data field
 
         if file_header.type == "scalar":
-            data = np.zeros(nValues)    
+            data = np.zeros(nValues)
         elif file_header.type == "label":
             data = np.zeros(nValues,dtype=int)
         elif file_header.type == "vectorField" or file_header.type ==  "particlePosition":
-            data = np.zeros((nValues,3)) 
+            data = np.zeros((nValues,3))
 
         if file_header.type == "scalar":
             data = readScalarField(binaryFp,file_header,nValues)
         elif file_header.type == "label":
             data = readLabelField(binaryFp,file_header,nValues)
-        elif file_header.type == 'vectorField':           
+        elif file_header.type == 'vectorField':
             data = readVectorField(binaryFp,file_header,nValues)
         elif file_header.type == "particlePosition":
             data = readParticlePosition(binaryFp,file_header,nValues)
@@ -337,9 +295,9 @@ def readASCIIDataBlock(asciiFp,file_header : FileHeader):
         data = readScalarFieldASCII(asciiFp,file_header,nValues)
     elif file_header.type == "label":
         data = readLabelFieldASCII(asciiFp,file_header,nValues)
-    elif file_header.type == 'vectorField':       
+    elif file_header.type == 'vectorField':
         data = readVectorFieldASCII(asciiFp,file_header,nValues)
-    elif file_header.type == 'faceList':           
+    elif file_header.type == 'faceList':
         data = readFaceList(asciiFp,file_header,nValues)
     elif file_header.type == "particlePosition":
         data = readParticlePositionASCII(asciiFp,file_header,nValues)
@@ -361,7 +319,7 @@ def readASCIIInternalField(asciiFp, file_format : FileHeader):
                 if file_format.type == "vector" or file_format.type == "vectorField":
                     data = np.zeros((1,3),dtype=file_format.scalarDataType)
                     vector_parts = line_parts[2:]
-                    
+
                     data[0,0] = file_format.scalarDataType(vector_parts[0].strip('();'))
                     data[0,1] = file_format.scalarDataType(vector_parts[1].strip('();'))
                     data[0,2] = file_format.scalarDataType(vector_parts[2].strip('();'))
@@ -372,7 +330,7 @@ def readASCIIInternalField(asciiFp, file_format : FileHeader):
                     data = file_format.scalarDataType(scalar)
                     break
             else:
-                data = readASCIIDataBlock(asciiFp,file_format)
+                return readASCIIDataBlock(asciiFp,file_format)
     return data
 
 
@@ -458,4 +416,3 @@ def readBinaryInternalField(binaryFp, file_format : FileHeader):
 
     # If we reach here, internalField not found; raise or return default
     raise EOFError("Could not find 'internalField' in file")
-    

@@ -20,6 +20,12 @@
 build
 dist
 **/__pycache__
+*.so
+.eggs
+
+# local python wheels and sample data
+.wheels/
+.devcontainer/
 tests/dataFile2.dat
 
 

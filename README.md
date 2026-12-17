@@ -1,171 +1,124 @@
 # ofReader - Python Library for OpenFOAM
 
-Python functions to read OpenFOAM data for post processing.
+Read OpenFOAM fields, meshes, particle data, and sampled lines/planes in Python.
+Write complete scalar or vector volume fields in ASCII or binary format.
 
 ## Installation
 
-Starting with version 0.4.0 the project uses the TOML file for project builds.
-
-1. Make sure you have the required packages installed:
-   ```bash
-   pip install --upgrade pip setuptools wheel
-   ```
-2. Use `pip install .` to install the **ofReader** package.
-
-## Usage
-
-After installing the python library import it with
-
-```python
-from ofReader import sampleLineReader
-
-# Load data from a sample line
-data = sampleLineReader('../postProcessing/sample/line_alpha.liquid_k_rho_sigma.csv')
-# Access data sets by name of the field, e.g.:
-# data['x'] => for position
-# data['alpha.liquid'] => for the liquid.alpha field
-# data['k'] => for the turb. kin. energy
+```bash
+python3 -m pip install .
+# Optional alternative ASCII parser:
+python3 -m pip install '.[fast]'
 ```
 
-## Load OpenFOAM Fields and Mesh
+The project uses `pyproject.toml` metadata. `setup.py` builds the optional C ASCII
+parser when a compiler and Python headers are available. `./Install.sh` passes
+its arguments to pip, for example `./Install.sh --force-reinstall --no-deps`.
 
-The OpenFOAM fields can be read with
+## Read fields
+
+The default API returns NumPy arrays, including for volume fields:
+
 ```python
-from ofReader.ofFileReader import readOpenFOAMFile
-# E.g. read the velocity field of time step 0.005s
-pathToFile = '0.005/U'
-eulerianData_field = readOpenFOAMFile(pathToFile)
+from ofReader import readOpenFOAMFile, readFields
 
-# To load a decomposed OpenFOAM file use
-velocity_field = readOpenFOAMFile('/path/to/case',fileName='U', time=0.05, decomposed=True)
-
-# This also works for Lagrangian data
-pathToLagrangianData = '0.005/lagrangian/cloudName/pos'
-lagrangianData = readOpenFOAMFile(pathToFile)
-```
-Reading a volScalarField or volVectorField returns a 
-[ofVolField](./ofReader/ofvolField.py) python class which provides access to 
-the internal field and the boundary data.
-```python
-eulerianData_field = readOpenFOAMFile(pathToFile)
-# Return the internal field as numpy array
-internal_field = eulerianData_field.internal_data
-
-# Return the boundary data of a given patch name
-wall_patch = eulerianData_field.boundary["wall"]
+U = readOpenFOAMFile('/path/to/case/0.005/U', printInfo=False)
+U = readOpenFOAMFile('/path/to/case', fileName='U', time='0.005', decomposed=True)
+m = readOpenFOAMFile('/path/to/case', fileName='m', time='0.005',
+                     decomposed=True, lagrangianCloud=1)
+Y = readFields('/path/to/case', '0.005', ['H2', 'O2', 'H2O'])
 ```
 
-For the Eulerian fields the position of the entries is stored in the fvMesh 
-object. Therefore, an fvMesh python class is provided which can read the 
-mesh and provides an interface for the cells:
+`readFields` returns `[nFields,nCells]` for scalars or `[nFields,nCells,3]` for
+vectors. It can read directly into `dtype=np.float32`. For decomposed cases it
+uses `cellProcAddressing` to restore mesh order by default; `meshOrder=False`
+concatenates processor data, as `readOpenFOAMFile` does. Pass time directory names
+as strings to preserve their exact spelling.
+
+## Read, scale, and write a complete velocity field
+
+Use `readBoundary=True` to return an `ofVolField` with `internal_data`, `boundary`,
+`header`, and `dimensions`. This explicit option keeps existing array-based
+postprocessing scripts compatible. The earlier `main` branch returned an
+`ofVolField` automatically; callers using that API should add this option.
+
 ```python
+from ofReader import readOpenFOAMFile, writeOpenFOAMFile
+
+field = readOpenFOAMFile('/path/to/U_DNSbinary', readBoundary=True, printInfo=False)
+field.internal_data *= 0.5  # Example factor
+
+# If prescribed boundary velocities should also scale, edit those explicitly:
+for name in ('top', 'bottom'):
+    field.boundary[name].data *= 0.5
+    field.boundary[name].fieldInf *= 0.5
+
+# Keep the original format, or choose 'ASCII' or 'binary'.
+field.header.format = 'binary'
+writeOpenFOAMFile('/path/to/scaled/U', field.header, field.internal_data,
+                  field.boundary, field.dimensions)
+```
+
+The destination directory must already exist. Patch types, uniform/nonuniform
+values, and other entries are preserved, including `gamma`, `lInf`, unknown
+properties, and nested dictionaries. Patches without values, such as cyclic,
+empty, and zeroGradient, are retained. `.boundary.patches` is a dictionary;
+`.boundary['top'].data` accesses a patch value. Scaling applies only to values
+you explicitly modify; dimensionless coefficients and length parameters stay
+unchanged. Boundary-aware reading requires a reconstructed volume field.
+
+For a new field use `FileHeader()` and `ofBoundaryData()` from `ofReader`:
+set `header.type = 'volVectorField'` or `'volScalarField'`, add patches with
+`boundary.addPatch(name, type)`, and pass seven dimension exponents to the writer.
+`ofFileFormat` remains available as the older name for `FileHeader`.
+
+## Other readers and mapping
+
+```python
+from ofReader import sampleLineReader, readOpenFOAMDictionary
 from ofReader.fvMesh import fvMesh
-mesh = fvMesh(pathToCase)
-# Get cell center points as list of arrays
-center = mesh.centers()
+
+data = sampleLineReader('/path/to/line_alpha.liquid_k_rho_sigma.csv')
+settings = readOpenFOAMDictionary('/path/to/cloudProperties')
+mesh = fvMesh('/path/to/case')
+centers = mesh.centers()
 ```
-> [!TIP]
-> However, the class is very slow and time consuming, if only the position of the
-> cells is of interest use the built in `postProcess -func writeCellCentres` function of 
-> OpenFOAM.
 
-
-## Write OpenFOAM File
-
-To write a data block as an OpenFOAM file, a file header and boundaries have
-to be defined.
+`fvMesh` can be slow; for cell centers alone consider OpenFOAM's
+`postProcess -func writeCellCentres`. `samplePlaneReader` supports planes from
+the companion `samplePlane` tools.
 
 ```python
-import numpy as np
-from ofReader.fileHeader import FileHeader
-from ofReader import *
+from ofReader import MapParticleToPlane
 
-# First create an OpenFOAM file header
-header = FileHeader()
-# Store a scalar field
-header.type = "scalar"
-
-# Create the internal data
-data = np.array(100)
-
-# Create a list of boundaries
-# Currently still WIP, best to use empty
-boundary = ofBoundaryData
-boundary.addPatch('inlet','empty')
-
-# dimensions of the field in OpenFOAM format
-field_dimensions = [0,0,0,0,0,0,0]
-
-# Write OpenFOAM file
-writeOpenFOAMFile('Path/to/file',
-    header,
-    data,
-    boundary,
-    field_dimensions)
+mapper = MapParticleToPlane()
+mapper.createPlane(pos=positions, coords=(0, 1), cylinderDomain=True)
+mapper.map(positions, particle_values)
+mapper.writeVTKFile('sampledPlane.vtk')
 ```
 
+Plotting dependencies load when the visualization helpers are used.
 
-## Sample Particle Data to Plane
-
-In Lagrangian simulations, a common use case is to map particle 
-data onto a plane - particularly useful for circumferential or axisymmetric 
-setups. For this purpose, the `MapParticleToPlane` class is provided.
-
-This class allows you to:
-
-- Define an arbitrary sampling plane via a point and normal vector.
-- Project particle data (e.g., position, velocity, diameter) onto that plane.
-- Export the sampled data for visualization or further analysis.
-
-### Basic Usage
+## Performance and limits
 
 ```python
-import ofReader as of
-
-# Load lagrangian data:
-pos = of.readOpenFOAMFile('path/to/case/lagrangian/droplet/positions')
-# Load a field, e.g., the diameter
-d = of.readOpenFOAMFile('path/to/case/lagrangian/droplet/d')
-
-
-# Create the object
-mapper = of.MapParticleToPlane()
-
-# Create the plane to map to, either by reading an existing plane
-# or creating one -- See als MapToParticlePlane class
-mapper.createPlane(pos=pos, coords=(0,1), cylinderDomain=True)
-
-mapper.map(pos,d)
-
+from ofReader.ofFileReader import asciiParser
+print(asciiParser())  # 'compiled', 'pyarrow', or 'numpy'
 ```
 
-To visualize the plane, it can be plotted with matplotlibs by using the plot 
-function, or by writing out the plane as a VTK file. 
+The compiled parser reads scalar/vector lists and particle coordinates in chunks.
+Without it, large scalar lists can use optional `pyarrow`; other lists use NumPy.
+Malformed numeric input raises an error. For Arrow threading set
+`ofReader.ofFileReader.parseThreads = True`. Binary fields avoid ASCII parsing.
+See [PERFORMANCE.md](PERFORMANCE.md) for measurements and methodology.
 
-```python
-import matplotlib.pyplot as plt
-
-# Plot the plane in python
-plt.figure()
-ax = plt.gca()
-mapper.plot(ax)
-
-# Write out as VTK file
-mapper.writeVTKFile('myVtkFile.vtk')
-```
-
-
-> [!NOTE]
-> This class is particularly useful for post-processing particle-laden flows simulated with OpenFOAM.
+`.gz` decompression, collated processor directories, and MSB byte order are not
+supported. Boundary entries are preserved literally; dictionary directives and
+external includes are not expanded. Dictionary reading does not evaluate
+OpenFOAM expressions.
 
 ## Tests
 
-Install the python tests with:
 ```bash
-pip install .[test]
+python3 -m pytest -q
 ```
-Run the tests with:
-```bash
-pytest
-```
-
